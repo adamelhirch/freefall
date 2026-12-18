@@ -132,6 +132,31 @@ pub fn explain(error: String) -> String {
 
 #[cfg(windows)]
 fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
+    let mut args = a.clone();
+    if args.mode == freefall_client_core::protocol::Mode::Drive {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_TOPMOST, MB_YESNO, MessageBoxW,
+        };
+        use windows::core::{PCWSTR, w};
+        if freefall_client_core::owner::from_env(&args.brain).is_none() {
+            return Err("Start Desktop mode from the paired launcher".into());
+        }
+        let task = args.text.as_deref().unwrap_or_default();
+        let prompt: Vec<u16> = format!(
+            "Autoriser Freefall à voir l’écran principal et à utiliser la souris et le clavier dans vos applications ?\n\nÉcran et texte envoyés à OpenAI. Limite : {} secondes. Pour arrêter, appuyez deux fois sur Échap.\n\nInstruction : {:?}",
+            args.seconds, task
+        ).encode_utf16().chain([0]).collect();
+        // SAFETY: both UTF-16 strings remain valid until the modal dialog returns.
+        let answer = unsafe {
+            MessageBoxW(None, PCWSTR(prompt.as_ptr()), w!("Freefall — contrôle du bureau"),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST)
+        };
+        if answer != IDYES {
+            return Err("Desktop control declined".into());
+        }
+        args.desktop_approved = true;
+    }
+    let a = &args;
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
