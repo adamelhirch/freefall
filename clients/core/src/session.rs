@@ -428,16 +428,9 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::ConfirmRequest(r) => {
                 let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                #[cfg(windows)]
-                let approved = if self.cfg.mode == Mode::Drive
-                    && self.cfg.drive_consent && self.cfg.owner_token.is_some()
-                    && !self.stopped && self.queue.is_empty() && self.b.input.held().is_empty()
-                {
-                    confirm_desktop_action(&r.summary, r.countdown_s)
-                        && self.poll_user()? == Decision::Ignore && !self.stopped
-                } else {
-                    approved
-                };
+                if !approved {
+                    self.log.push("Action bloquee : validation manuelle requise.".into());
+                }
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -817,52 +810,4 @@ mod tests {
         let mixed = [planned("click 1 1"), planned("press a")].concat();
         assert_eq!(refusal_hint(&mixed), None, "both families: no guess");
     }
-}
-
-
-/// Only called after the paired server has proved ownership. No remembered approvals.
-#[cfg(windows)]
-fn confirm_desktop_action(summary: &str, seconds: f64) -> bool {
-    use std::ptr::null_mut;
-    use std::ffi::c_void;
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetForegroundWindow() -> *mut c_void;
-        fn GetWindowTextW(hwnd: *mut c_void, buf: *mut u16, len: i32) -> i32;
-        fn MessageBoxW(hwnd: *mut c_void, msg: *const u16, title: *const u16, flags: u32) -> i32;
-    }
-    if !seconds.is_finite() || seconds <= 0.0 || summary.is_empty() || summary.len() > 2000 {
-        return false;
-    }
-    let started = std::time::Instant::now();
-    // SAFETY: the title buffer is writable and sized in UTF-16 code units.
-    let window = unsafe { GetForegroundWindow() };
-    if window.is_null() {
-        return false;
-    }
-    let mut buf = [0u16; 512];
-    let len = unsafe { GetWindowTextW(window, buf.as_mut_ptr(), buf.len() as i32) };
-    if len <= 0 || len as usize >= buf.len() - 1 {
-        return false;
-    }
-    let target = String::from_utf16_lossy(&buf[..len as usize]);
-    let msg: Vec<u16> = format!(
-        "Fenêtre active : {target:?}\n\nAction demandée : {summary:?}\n\nVérifie la fenêtre et le champ de saisie. En cas de doute, choisis Non.\nAutoriser uniquement cette action ?"
-    ).encode_utf16().chain([0]).collect();
-    let title: Vec<u16> = "Freefall — confirmation".encode_utf16().chain([0]).collect();
-    // SAFETY: NUL-terminated buffers live until the modal call returns.
-    // YESNO | ICONWARNING | DEFBUTTON2 | TOPMOST. Only IDYES approves.
-    let result = unsafe { MessageBoxW(null_mut(), msg.as_ptr(), title.as_ptr(), 0x40134) };
-    if result != 6 || started.elapsed().as_secs_f64() >= seconds.min(60.0) {
-        return false;
-    }
-    // Never redirect a confirmed keystroke into another foreground window.
-    for _ in 0..15 {
-        let active = unsafe { GetForegroundWindow() };
-        if !active.is_null() {
-            return active == window && started.elapsed().as_secs_f64() < seconds.min(60.0);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    false
 }
