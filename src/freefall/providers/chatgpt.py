@@ -184,9 +184,68 @@ def _candidate_dirs(home: Path) -> list[str]:
     return dirs
 
 
+# Windows desktop Codex ships in a versioned per-user directory. Never
+# search PATH, follow junctions or launch a command wrapper on Windows.
+_WINDOWS_CHECK = r"""
+$ErrorActionPreference = 'Stop'
+$identity = $env:FF_IDENTITY
+if ($identity -notmatch '"(S-1-5-[0-9-]+)"$') { exit 1 }
+$owner = '(SY|BA|' + $Matches[1] + ')'
+# Fail closed on unfamiliar ACLs. Require a private installation subtree.
+$pattern = '^O:' + $owner + 'G:[A-Z0-9-]+D:[PAI]*(\(A;[OICD]*;FA;;;' + $owner + '\))+$'
+$target = $env:FF_CHECK_EXE
+for ($i = 0; $i -lt 8; $i++) {
+    $entry = Get-Item -LiteralPath $target -Force
+    if ($entry.Attributes -band 1024) { exit 1 }
+    if ($i -lt 5 -and (Get-Acl -LiteralPath $target).Sddl -cnotmatch $pattern) { exit 1 }
+    $target = Split-Path -LiteralPath $target
+}
+$sig = Get-AuthenticodeSignature -LiteralPath $env:FF_CHECK_EXE
+if ($sig.Status -ne 'Valid' -or
+    $sig.SignerCertificate.Subject -notlike 'CN="OpenAI OpCo, LLC", O="OpenAI OpCo, LLC", *') { exit 1 }
+'verified'
+"""
+
+
+def _windows_codex(explicit: str, home: Path) -> str | None:
+    root = home / "AppData" / "Local" / "OpenAI" / "Codex" / "bin"
+    if not root.is_absolute() or root.drive.startswith("\\\\"):
+        return None
+    try:
+        candidates = [Path(explicit)] if explicit else sorted(
+            root.glob("*/codex.exe"), key=lambda p: p.stat().st_mtime, reverse=True
+        )
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        if not system.is_absolute():
+            return None
+        shell = system / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        identity = subprocess.check_output(
+            [str(system / "whoami.exe"), "/user", "/fo", "csv", "/nh"], timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ).decode("ascii", "replace").strip()
+        for exe in candidates:
+            if exe.parent.parent != root or exe.name.lower() != "codex.exe":
+                continue
+            if not re.fullmatch(r"[a-fA-F0-9]+", exe.parent.name) or not exe.is_file():
+                continue
+            result = subprocess.run(
+                [str(shell), "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_CHECK],
+                cwd=system, env={"FF_IDENTITY": identity, "SystemRoot": str(system.parent), "PATH": str(system),
+                                 "FF_CHECK_EXE": str(exe), "USERPROFILE": str(home),
+                                 "PSModulePath": str(shell.parent / "Modules")},
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if result.returncode == 0 and result.stdout.strip() == b"verified":
+                return str(exe)
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def ownership_issue() -> str | None:
     """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
+    if os.name != "nt" and not hasattr(os, "getuid"):
         return (
             "Freefall could not find a trusted Codex CLI because file ownership checks "
             "are unavailable on this platform. Choose another provider."
@@ -196,7 +255,7 @@ def ownership_issue() -> str | None:
 
 def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
-    if ownership_issue():
+    if os.name == "nt" or ownership_issue():
         return False
     try:
         st = path.stat()
@@ -252,6 +311,8 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         return None
     env = os.environ if env is None else env
     explicit = (getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or "").strip()
+    if os.name == "nt":
+        return _windows_codex(os.path.expanduser(explicit), home or Path.home())
     if explicit:
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
@@ -297,6 +358,12 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
     out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    if os.name == "nt":
+        for key in ("SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+            if key in env:
+                out[key] = env[key]
+        out["PATH"] = os.pathsep.join([os.path.dirname(codex), os.path.join(env["SYSTEMROOT"], "System32")])
+        return out
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
