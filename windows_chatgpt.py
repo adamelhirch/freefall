@@ -1,6 +1,7 @@
 """Run from the fork root using the Python bundled with Freefall for Windows."""
 import asyncio
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -58,10 +59,26 @@ def main():
             else:
                 raise TimeoutError("Freefall startup")
             while brain.poll() is None:
-                task = input("Instruction (Enter to quit) > ").strip()
+                target = input("Application ouverte (notepad, chrome...) ou + pour ouvrir le Bloc-notes (Entree = quitter) > ").strip()
+                if not target:
+                    return 0
+                if target == "+":
+                    subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "System32" / "notepad.exe")])
+                    target = "notepad"
+                    input("Verifie que le Bloc-notes affiche un document vide, puis appuie sur Entree. ")
+                target = target.lower().removesuffix(".exe")
+                if not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*", target):
+                    print("Indique le nom du processus sans chemin.")
+                    continue
+                print(f"Mode arriere-plan : Freefall peut lire et modifier les fenetres de {target}.")
+                task = input("Instruction (Entree = quitter) > ").strip()
                 if not task:
                     return 0
-                subprocess.run([str(client), "--brain", "ws://127.0.0.1:18765/v1/session", "--seconds", "300", "--text", task])
+                subprocess.run([
+                    str(client), "--brain", "ws://127.0.0.1:18765/v1/session",
+                    "--mode", "background", "--private", target,
+                    "--seconds", "300", "--text", task,
+                ])
         finally:
             if brain.poll() is None:
                 brain.terminate()
