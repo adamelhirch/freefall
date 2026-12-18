@@ -33,6 +33,7 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    pub desktop_approved: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -44,6 +45,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        desktop_approved: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -60,16 +62,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    if a.mode == Mode::Drive
+        && (!cfg!(windows) || a.fake || a.yes || a.private.is_some()
+            || a.text.as_deref().is_none_or(|t| t.trim().is_empty())
+            || !(1..=300).contains(&a.seconds)
+            || a.brain != "ws://127.0.0.1:18765/v1/session")
+    {
+        return Err("Drive requires an interactive Windows desktop task from the local launcher".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
@@ -214,6 +213,12 @@ pub fn run_with_output(
     // (Session::start fails otherwise); any other brain is named unverified.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
+    if a.mode == Mode::Drive {
+        if !verified || !a.desktop_approved || hooks.consent.is_none() {
+            return Err("Drive requires a paired brain and explicit desktop approval".into());
+        }
+        cfg.drive_consent = true;
+    }
     cfg.mode = a.mode;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
