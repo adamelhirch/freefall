@@ -35,7 +35,7 @@ def main():
     os.chdir(root)
     if "--serve" in sys.argv:
         return cli.main(["serve", "--host", "127.0.0.1", "--port", "18765",
-                         "--provider", "chatgpt:default", "--decider", "chatgpt:default",
+                         "--provider", "chatgpt:default", "--decider", "structured:chatgpt:default",
                          "--only-named-hosted"])
     asyncio.run(check())
     if "--check" in sys.argv:
