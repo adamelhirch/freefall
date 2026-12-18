@@ -61,7 +61,7 @@ def main():
                 task = input("Instruction (Enter to quit) > ").strip()
                 if not task:
                     return 0
-                subprocess.run([str(client), "--brain", "ws://127.0.0.1:18765/v1/session", "--text", task])
+                subprocess.run([str(client), "--brain", "ws://127.0.0.1:18765/v1/session", "--seconds", "300", "--text", task])
         finally:
             if brain.poll() is None:
                 brain.terminate()
