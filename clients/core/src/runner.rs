@@ -58,12 +58,13 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--desktop-task" => a.desktop_approved = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
     if a.mode == Mode::Drive
-        && (!cfg!(windows) || a.fake || a.yes || a.private.is_some()
+        && (!cfg!(windows) || !a.desktop_approved || a.fake || a.yes || a.private.is_some()
             || a.text.as_deref().is_none_or(|t| t.trim().is_empty())
             || !(1..=300).contains(&a.seconds)
             || a.brain != "ws://127.0.0.1:18765/v1/session")
