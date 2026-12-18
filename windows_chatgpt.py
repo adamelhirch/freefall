@@ -80,8 +80,8 @@ def main():
                     if not desktop.is_file():
                         print("Compilez le client Windows du fork dans clients avec cargo build --locked -p freefall-windows --bin freefall-windows")
                         continue
-                    command = [str(desktop), "--mode", "drive"]
-                    print("Bureau : ecran principal partage avec OpenAI. Double Echap pour stopper.")
+                    command = [str(desktop), "--mode", "drive", "--desktop-task"]
+                    print("Bureau : envoyer une instruction autorise le partage de l ecran principal avec OpenAI et le controle clavier/souris pendant 5 min maximum. Actions exigeant validation bloquees. Double Echap pour stopper.")
                 else:
                     command = [str(client), "--mode", "background", "--private", target]
                     print(f"Mode arriere-plan : Freefall peut lire et modifier les fenetres de {target}.")
