@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -46,7 +47,12 @@ def main():
         raise FileNotFoundError(client)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 18765))
-    with subprocess.Popen([sys.executable, "-I", "-B", __file__, "--serve"]) as brain:
+    url = "ws://127.0.0.1:18765/v1/session"
+    paired = dict(os.environ, FREEFALL_OWNER_TOKEN=secrets.token_hex(32), FREEFALL_OWNER_BRAIN=url)
+    desktop = root / "freefall-desktop.exe"
+    if not desktop.is_file():
+        desktop = root / "clients/target/debug/freefall-windows.exe"
+    with subprocess.Popen([sys.executable, "-I", "-B", __file__, "--serve"], env=paired) as brain:
         try:
             for _ in range(120):
                 if brain.poll() is not None:
@@ -59,7 +65,7 @@ def main():
             else:
                 raise TimeoutError("Freefall startup")
             while brain.poll() is None:
-                target = input("Application ouverte (notepad, chrome...) ou + pour ouvrir le Bloc-notes (Entree = quitter) > ").strip()
+                target = input("BUREAU = controle souris/clavier | nom application = prive | + = Bloc-notes | Entree = quitter > ").strip()
                 if not target:
                     return 0
                 if target == "+":
@@ -70,15 +76,19 @@ def main():
                 if not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*", target):
                     print("Indique le nom du processus sans chemin.")
                     continue
-                print(f"Mode arriere-plan : Freefall peut lire et modifier les fenetres de {target}.")
+                if target == "bureau":
+                    if not desktop.is_file():
+                        print("Compilez le client Windows du fork dans clients avec cargo build --locked -p freefall-windows --bin freefall-windows")
+                        continue
+                    command = [str(desktop), "--mode", "drive"]
+                    print("Bureau : ecran principal partage avec OpenAI. Double Echap pour stopper.")
+                else:
+                    command = [str(client), "--mode", "background", "--private", target]
+                    print(f"Mode arriere-plan : Freefall peut lire et modifier les fenetres de {target}.")
                 task = input("Instruction (Entree = quitter) > ").strip()
                 if not task:
                     return 0
-                subprocess.run([
-                    str(client), "--brain", "ws://127.0.0.1:18765/v1/session",
-                    "--mode", "background", "--private", target,
-                    "--seconds", "300", "--text", task,
-                ])
+                subprocess.run([*command, "--brain", url, "--seconds", "300", "--text", task], env=paired)
         finally:
             if brain.poll() is None:
                 brain.terminate()
